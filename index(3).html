@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إنجاز | إدارة التوصيل</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--navy:#0B2A5B;--navy2:#143E80;--bg:#F3F6FB;--card:#fff;--tx:#12223F;--mut:#5C6B86;--bd:#DCE3EF;--ok:#15803D;--warn:#B45309;--bad:#B91C1C}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:Tahoma,"Segoe UI",Arial,sans-serif;font-size:16px;line-height:1.5}
+header{background:var(--navy);color:#fff;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:1000}
+header b{font-size:22px}header small{display:block;opacity:.85}
+nav{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--bd)}nav button{flex:1;white-space:nowrap}
+main{max-width:900px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+button,.btn{font:inherit;border:1px solid var(--navy);background:#fff;color:var(--navy);border-radius:10px;padding:9px 14px;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
+button.p,.btn.p,nav button.on{background:var(--navy);color:#fff}button.d{border-color:var(--bad);color:var(--bad)}button:disabled{opacity:.5}
+input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--tx);margin:4px 0 10px}
+label{font-size:14px;color:var(--mut)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}
+.sp{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.tag{padding:2px 10px;border-radius:99px;font-size:13px;background:var(--bg);border:1px solid var(--bd)}
+.s-available{color:var(--ok)}.s-accepted,.s-on_the_way{color:var(--warn)}.s-delivered{color:var(--navy2)}.s-cancelled{color:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:8px 0}
+.stat{background:var(--bg);border-radius:10px;padding:8px 10px}.stat small{display:block;color:var(--mut);font-size:12px}.stat b{font-size:18px}
+.chips{display:flex;gap:6px;margin-bottom:10px}.chips button{flex:1;padding:6px}
+dialog{border:0;border-radius:14px;padding:16px;width:min(94vw,560px);max-height:92vh}dialog::backdrop{background:rgba(5,15,40,.55)}
+.map{height:240px;border-radius:10px;margin-bottom:10px;direction:ltr}
+.tblw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:6px;border-bottom:1px solid var(--bd);text-align:right;white-space:nowrap}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 18px;border-radius:99px;display:none;z-index:2000}
+.mut{color:var(--mut)}.c{text-align:center;padding:30px 10px}.login{max-width:380px;margin:30px auto}
+</style>
+</head>
+<body>
+<header><div><b>إنجاز</b><small id="who"></small></div><button id="out" style="display:none;background:transparent;color:#fff;border-color:#fff">خروج</button></header>
+<nav id="nav"></nav>
+<main id="app"><div class="c mut">جارٍ التحميل…</div></main>
+<dialog id="dlg"></dialog><div id="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>
+/* ===== ضع بيانات مشروعك هنا (Supabase > Project Settings > API) ===== */
+const SUPABASE_URL="https://zgzxylzvrdlgkwuihgdp.supabase.co";
+const SUPABASE_KEY="sb_publishable_mH62aZYVEZFP6wkWhAVl0Q_uqBqKL75";
+/* ================================================================== */
+if(typeof supabase==="undefined"){document.getElementById("app").innerHTML='<div style="text-align:center;padding:30px"><h3>تعذّر تحميل مكتبة الاتصال</h3><p>تأكد من الإنترنت ثم حدّث الصفحة.</p></div>';throw new Error("supabase lib missing")}
+window.addEventListener("error",e=>{const a=document.getElementById("app");if(a&&a.textContent.includes("جارٍ التحميل"))a.innerHTML='<div style="text-align:center;padding:30px"><h3>حدث خطأ</h3><p dir="ltr">'+String(e.message||"").replace(/</g,"")+'</p></div>'});
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const jd=n=>Number(n||0).toFixed(2)+" د.أ";
+const ST={available:"متاح",accepted:"تم القبول",on_the_way:"في الطريق",delivered:"تم التسليم",cancelled:"ملغي"};
+const mail=u=>u.trim().toLowerCase()+"@injaz.app";
+let me=null,tab="",orders=[],couriers=[],employees=[],bal={},wk=weekStart(0),openC=null,mapObj=null,timer=null,chan=null,entryRate=50;
+function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display="none",2600)}
+function weekStart(off){const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-((d.getDay()+1)%7)+off*7);return d.toLocaleDateString("sv")}
+function shiftWeek(w,n){const d=new Date(w+"T12:00:00");d.setDate(d.getDate()+7*n);return d.toLocaleDateString("sv")}
+const fd=t=>new Date(t).toLocaleDateString("ar-JO",{day:"numeric",month:"short",year:"numeric"});
+/* ---------- auth ---------- */
+const normPhone=p=>{let d=String(p||"").replace(/\D/g,"");if(d.startsWith("00962"))d="0"+d.slice(5);else if(d.startsWith("962"))d="0"+d.slice(3);else if(/^7\d{8}$/.test(d))d="0"+d;return d};
+function loginView(reg){
+ $("#nav").innerHTML="";$("#out").style.display="none";$("#who").textContent="";
+ $("#app").innerHTML=`<div class="card login"><h3>${reg?"تسجيل كابتن جديد":"تسجيل الدخول"}</h3>
+ ${reg?`<label>الاسم الكامل</label><input id="a_name">`:""}
+ <label>رقم الهاتف</label><input id="a_user" type="tel" inputmode="tel" dir="ltr" placeholder="07xxxxxxxx" autocomplete="username">
+ <label>كلمة السر</label><input id="a_pass" type="password" dir="ltr" autocomplete="${reg?"new-password":"current-password"}">
+ <button class="p" style="width:100%" data-a="${reg?"signup":"signin"}">${reg?"إنشاء الحساب":"دخول"}</button>
+ <p class="c mut" style="padding:10px"><a href="#" data-a="${reg?"tlogin":"treg"}">${reg?"لديّ حساب":"كابتن جديد؟ سجّل هنا"}</a></p></div>`}
+async function signIn(){
+ const u=normPhone($("#a_user").value),p=$("#a_pass").value;if(!/^\d{9,15}$/.test(u))return toast("رقم الهاتف غير صالح");
+ const{error}=await sb.auth.signInWithPassword({email:mail(u),password:p});if(error)toast("رقم الهاتف أو كلمة السر خاطئة")}
+async function signUp(){
+ const full_name=$("#a_name").value.trim(),u=normPhone($("#a_user").value),p=$("#a_pass").value;
+ if(!full_name||!/^\d{9,15}$/.test(u)||p.length<6)return toast("أكمل الحقول (كلمة السر 6 أحرف على الأقل)");
+ const{error}=await sb.auth.signUp({email:mail(u),password:p,options:{data:{username:u,full_name,phone:u}}});
+ if(error)toast(error.message.includes("registered")?"هذا الرقم مسجّل مسبقاً":"تعذّر إنشاء الحساب")}
+async function boot(){
+ const{data:{session}}=await sb.auth.getSession();
+ if(!session){me=null;stop();return loginView(false)}
+ const{data}=await sb.from("profiles").select("*").eq("id",session.user.id).single();
+ if(!data){await sb.auth.signOut();$("#app").innerHTML='<div class="card c"><h3>الحساب غير مربوط بملف موظف</h3><p>راجع جدول profiles في Supabase.</p></div>';return}
+ me=data;$("#out").style.display="";$("#who").textContent=(me.role==="admin"?"لوحة الإدارة – ":me.role==="order_entry"?"إدخال الطلبات – ":"كابتن – ")+me.full_name;
+ if(!me.active&&me.role!=="admin"){stop();$("#nav").innerHTML="";$("#app").innerHTML='<div class="card c"><h3>حسابك بانتظار التفعيل</h3><p class="mut">سيفعّله المسؤول قريباً. أعد فتح الصفحة لاحقاً.</p></div>';return}
+ tab=me.role==="admin"?"orders":me.role==="order_entry"?"entry_orders":"avail";await load();start()}
+function start(){stop();chan=sb.channel("o").on("postgres_changes",{event:"*",schema:"public",table:"orders"},load).subscribe();timer=setInterval(load,10000)}
+function stop(){clearInterval(timer);if(chan){sb.removeChannel(chan);chan=null}}
+/* ---------- data ---------- */
+async function load(){
+ if(!me)return;
+ const adm=me.role==="admin", employee=me.role==="order_entry";
+ let q=sb.from("orders").select(adm?"*,courier:profiles!orders_courier_id_fkey(full_name)":"*");
+ if(employee)q=q.eq("order_entry_id",me.id);
+ if(!adm&&!employee)q=q;
+ const r=await q.order("created_at",{ascending:false});if(!r.error)orders=r.data;
+ if(adm){
+  const c=await sb.from("profiles").select("*").eq("role","courier").order("created_at");if(!c.error)couriers=c.data;
+  const e=await sb.from("profiles").select("*").eq("role","order_entry").order("created_at");if(!e.error)employees=e.data;
+  const setting=await sb.from("app_settings").select("entry_commission_rate").eq("id",1).maybeSingle();if(!setting.error&&setting.data)entryRate=Number(setting.data.entry_commission_rate);
+  const b=await sb.rpc("courier_balances");if(!b.error){bal={};b.data.forEach(x=>bal[x.courier_id]=Number(x.balance))}
+ }
+ render();if(openC)drawC();if(tab==="stmt")drawS()}
+/* ---------- views ---------- */
+const navL=(a,cur)=>a.map(t=>`<button data-a="tab" data-v="${t[0]}" class="${cur===t[0]?"on":""}">${t[1]}</button>`).join("");
+function links(o){let h="";
+ if(o.pickup_lat!=null)h+=`<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${o.pickup_lat},${o.pickup_lng}">🏪 اذهب للاستلام</a>`;
+ if(o.lat!=null)h+=`<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${o.lat},${o.lng}">📍 اذهب للتسليم</a><a class="btn" target="_blank" rel="noopener" href="https://waze.com/ul?ll=${o.lat},${o.lng}&navigate=yes">Waze</a>`;
+ if(o.lat!=null||o.pickup_lat!=null)h+=`<button data-a="showmap" data-id="${o.id}">🗺 الخريطة</button>`;return h}
+function card(o,mode){
+ let act="";
+ if(mode==="admin")act=`<button data-a="edit" data-id="${o.id}">تعديل</button>${["available","accepted"].includes(o.status)?`<button class="d" data-a="cancel" data-id="${o.id}">إلغاء</button>`:""}`;
+ if(mode==="avail")act=`<button class="p" data-a="claim" data-id="${o.id}">استلام الطلب</button>`;
+ if(mode==="mine"){const n={accepted:["on_the_way","في الطريق"],on_the_way:["delivered","تم التسليم"]}[o.status];if(n)act=`<button class="p" data-a="st" data-id="${o.id}" data-v="${n[0]}">${n[1]}</button>`}
+ return`<div class="card"><div class="sp"><b>${esc(o.customer_name)}</b><span class="tag s-${o.status}">${ST[o.status]}</span></div>
+ <div class="stat" style="margin:6px 0"><small>🏪 مكان الاستلام</small><b style="font-size:16px">${esc(o.pickup_address||"—")}</b><div>📞 ${o.pickup_phone?`<a href="tel:${esc(o.pickup_phone)}">${esc(o.pickup_phone)}</a>`:"—"}</div></div><div class="stat" style="margin:6px 0"><small>📍 مكان التسليم (${esc(o.customer_name)})</small><b style="font-size:16px">${esc(o.address)}</b><div>📞 <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a></div></div>${o.notes?`<div class="mut">${esc(o.notes)}</div>`:""}
+ ${o.product_details?`<div class="stat" style="margin:6px 0"><small>🛍 المنتج / تفاصيل الطلب</small><b style="font-size:16px;white-space:pre-wrap">${esc(o.product_details)}</b></div>`:""}${Number(o.order_value)>0?`<div class="stat" style="margin:6px 0"><small>قيمة الطلب</small><b>${jd(o.order_value)}</b></div>`:""}<div class="grid"><div class="stat"><small>أجرة التوصيل</small><b>${jd(o.fee)}</b></div><div class="stat"><small>عمولة الشركة</small><b>${jd(o.commission)}</b></div></div>
+ ${mode==="employee"?`<div class="mut">عمولتك من هذا الطلب: <b>${jd(o.entry_commission_amount)}</b></div>`:""}
+ ${mode==="admin"&&o.courier?`<div class="mut">الكابتن: ${esc(o.courier.full_name)}</div>`:""}
+ <div class="row">${links(o)}${act}</div></div>`}
+function render(){
+ if(!me)return;const app=$("#app");
+ if(me.role==="admin"){
+  $("#nav").innerHTML=navL([["orders","الطلبات"],["couriers","الكباتن والأرصدة"],["employees","موظفو إدخال الطلبات"]],tab);
+  if(tab==="orders"){const f=$("#flt")?.value||"all",L=orders.filter(o=>f==="all"||o.status===f);
+   app.innerHTML=`<div class="row" style="margin-bottom:10px"><button class="p" data-a="new">+ طلب جديد</button><select id="flt" style="margin:0"><option value="all">كل الحالات</option>${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${f===k?"selected":""}>${v}</option>`).join("")}</select></div>${L.map(o=>card(o,"admin")).join("")||'<div class="c mut">لا توجد طلبات</div>'}`}
+  else if(tab==="employees"){
+   const totals={};orders.forEach(o=>{if(o.order_entry_id)totals[o.order_entry_id]=(totals[o.order_entry_id]||0)+Number(o.entry_commission_amount||0)});
+   app.innerHTML=`<div class="card"><h3>نسبة عمولة الموظف</h3><p class="mut">النسبة تُحسب من عمولة الشركة، وليس من أجرة التوصيل.</p><div class="row"><input id="entry_rate" type="number" min="0" max="100" step="0.01" value="${entryRate}"><button class="p" data-a="rate_save">حفظ النسبة %</button></div></div>`+
+    employees.map(e=>`<div class="card"><div class="sp"><b>${esc(e.full_name||e.username)}</b><span class="tag">${e.active?"مفعّل":"موقوف"}</span></div><div>📞 ${esc(e.phone||"—")}</div><div class="stat"><small>إجمالي العمولة المسجلة</small><b>${jd(totals[e.id]||0)}</b></div><button class="${e.active?"d":"p"}" data-a="emp_act" data-id="${e.id}" data-v="${e.active?0:1}">${e.active?"إيقاف الموظف":"تفعيل الموظف"}</button></div>`).join("")||'<div class="card c mut">لا يوجد موظفون بعد. أضف حساب الموظف من Supabase Authentication ثم اربطه بدور order_entry في profiles.</div>'}
+  else{const tot=Object.values(bal).reduce((a,b)=>a+b,0);
+   app.innerHTML=(couriers.length?`<div class="card sp"><span>مجموع المستحق للشركة</span><b>${jd(tot)}</b></div>`:"")+couriers.map(c=>`<div class="card"><div class="sp"><b>${esc(c.full_name)}</b><span class="tag">${c.active?"مفعّل":"بانتظار التفعيل"}</span></div>
+   <div class="mut">📞 <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div><div class="stat" style="margin:8px 0"><small>الرصيد المستحق للشركة</small><b style="color:${(bal[c.id]||0)>0?"var(--bad)":"var(--ok)"}">${jd(bal[c.id])}</b></div>
+   <div class="row"><button class="p" data-a="cview" data-id="${c.id}">كشف الحساب والدفعات</button><button class="${c.active?"d":"p"}" data-a="act" data-id="${c.id}" data-v="${c.active?0:1}">${c.active?"إيقاف":"تفعيل"}</button></div></div>`).join("")||'<div class="c mut">لم يسجّل أي كابتن بعد</div>'}
+  return}
+ if(me.role==="order_entry"){
+  $("#nav").innerHTML=navL([["entry_orders","طلباتي المسجلة"],["entry_statement","كشف عمولتي"]],tab);
+  if(tab==="entry_orders")app.innerHTML=`<div class="row" style="margin-bottom:10px"><button class="p" data-a="new">+ إدخال طلب جديد</button></div>${orders.map(o=>card(o,"employee")).join("")||'<div class="card c mut">لم تسجل طلبات بعد</div>'}`;
+  else {const total=orders.reduce((a,o)=>a+Number(o.entry_commission_amount||0),0);const done=orders.filter(o=>o.status==="delivered");const due=done.reduce((a,o)=>a+Number(o.entry_commission_amount||0),0);
+   app.innerHTML=`<div class="card"><h3>كشف عمولتي</h3><div class="grid"><div class="stat"><small>عدد الطلبات</small><b>${orders.length}</b></div><div class="stat"><small>عمولة الطلبات المسجلة</small><b>${jd(total)}</b></div><div class="stat"><small>عمولة الطلبات المكتملة</small><b>${jd(due)}</b></div></div><p class="mut">النسبة الحالية: ${entryRate}% من عمولة الشركة. تُسجل العمولة على الطلب عند حفظه.</p></div><div class="tblw"><table><tr><th>الزبون</th><th>الحالة</th><th>عمولتك</th></tr>${orders.map(o=>`<tr><td>${esc(o.customer_name)}</td><td>${ST[o.status]||o.status}</td><td>${jd(o.entry_commission_amount)}</td></tr>`).join("")}</table></div>`}
+  return;
+ }
+ $("#nav").innerHTML=navL([["avail","المتاحة"],["mine","طلباتي"],["stmt","كشف حسابي"]],tab);
+ if(tab==="avail"){const L=orders.filter(o=>o.status==="available");app.innerHTML=L.map(o=>card(o,"avail")).join("")||'<div class="c mut">لا توجد طلبات متاحة الآن</div>'}
+ else if(tab==="mine"){const L=orders.filter(o=>o.courier_id===me.id&&o.status!=="available").sort((a,b)=>(a.status==="delivered")-(b.status==="delivered"));app.innerHTML=L.map(o=>card(o,"mine")).join("")||'<div class="c mut">لم تستلم أي طلب بعد</div>'}
+ else if(!$("#sbox")){app.innerHTML='<div class="card" id="sbox"></div>';drawS()}}
+/* ---------- statement ---------- */
+function stmt(r,w){
+ const rem=Number(r.prev)+Number(r.commission)-Number(r.paid),adm=me.role==="admin";
+ return`<div class="sp"><button data-a="wk" data-v="-1">‹ أسبق</button><b>${fd(w+"T12:00:00")} – ${fd(shiftWeek(w,1)+"T12:00:00")}</b><button data-a="wk" data-v="1" ${w>=weekStart(0)?"disabled":""}>أحدث ›</button></div>
+ <div class="grid"><div class="stat"><small>الطلبات المكتملة</small><b>${r.count}</b></div><div class="stat"><small>أجور التوصيل المقبوضة</small><b>${jd(r.fees)}</b></div>
+ <div class="stat"><small>عمولات الشركة المستحقة</small><b>${jd(r.commission)}</b></div><div class="stat"><small>الدفعات المسددة</small><b>${jd(r.paid)}</b></div>
+ <div class="stat"><small>رصيد مرحّل</small><b>${jd(r.prev)}</b></div><div class="stat"><small>الرصيد المتبقي</small><b style="color:${rem>0?"var(--bad)":"var(--ok)"}">${jd(rem)}</b></div></div>
+ <div class="tblw"><table><tr><th>التاريخ</th><th>الزبون</th><th>الأجرة</th><th>العمولة</th></tr>${r.orders.map(x=>`<tr><td>${fd(x.at)}</td><td>${esc(x.name)}</td><td>${jd(x.fee)}</td><td>${jd(x.commission)}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">لا طلبات مكتملة</td></tr>'}</table></div>
+ ${r.payments.length?`<h4>دفعات الأسبوع</h4><div class="tblw"><table>${r.payments.map(p=>`<tr><td>${esc(p.date)}</td><td>${jd(p.amount)}</td><td>${esc(p.note||"")}</td>${adm?`<td><button class="d" data-a="delpay" data-id="${p.id}">حذف</button></td>`:""}</tr>`).join("")}</table></div>`:""}`}
+async function drawS(){const b=$("#sbox");if(!b)return;const{data,error}=await sb.rpc("weekly_statement",{p_courier:me.id,p_week:wk});if(!error&&$("#sbox"))$("#sbox").innerHTML=stmt(data,wk)}
+async function drawC(){const{data,error}=await sb.rpc("weekly_statement",{p_courier:openC,p_week:wk});const c=couriers.find(x=>x.id===openC);if(!error&&c&&$("#cbox"))$("#cbox").innerHTML=`<h3>${esc(c.full_name)}</h3>`+stmt(data,wk)}
+/* ---------- map ---------- */
+let pickMode="d";
+function mkMap(el,o,pick){
+ if(mapObj){mapObj.remove();mapObj=null}
+ const P=o.pickup_lat!=null?[o.pickup_lat,o.pickup_lng]:null,D=o.lat!=null?[o.lat,o.lng]:null,any=D||P;
+ const m=L.map(el).setView(any||[31.95,35.93],any?15:11);mapObj=m;
+ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(m);
+ const mk={};
+ const put=(k,ll)=>{if(mk[k])mk[k].setLatLng(ll);else mk[k]=L.circleMarker(ll,{radius:11,color:"#fff",weight:3,fillColor:k==="p"?"#E67E00":"#0B2A5B",fillOpacity:1}).addTo(m).bindTooltip(k==="p"?"استلام":"تسليم",{permanent:true,direction:"top"})};
+ if(P)put("p",P);if(D)put("d",D);if(P&&D)m.fitBounds([P,D],{padding:[40,40]});
+ if(pick){const set=(k,a,b)=>{put(k,[a,b]);$(k==="p"?"#f_plat":"#f_lat").value=a.toFixed(6);$(k==="p"?"#f_plng":"#f_lng").value=b.toFixed(6)};
+  m.on("click",e=>set(pickMode,e.latlng.lat,e.latlng.lng));m.setPin=set}
+ setTimeout(()=>m.invalidateSize(),150)}
+function showMap(o){const d=$("#dlg");d.innerHTML=`<h3>${esc(o.customer_name)}</h3><p class="mut">🟠 الاستلام · 🔵 التسليم</p><div id="vm" class="map"></div><button data-a="close" style="width:100%">إغلاق</button>`;d.showModal();mkMap("vm",o,false)}
+/* ---------- forms ---------- */
+function orderForm(o){
+ o=o||{};const d=$("#dlg");pickMode="d";
+ d.innerHTML=`<h3>${o.id?"تعديل الطلب":"طلب جديد"}</h3><label>اسم الزبون</label><input id="f_name" value="${esc(o.customer_name)}"><label>هاتف الزبون</label><input id="f_phone" type="tel" value="${esc(o.phone)}">
+ <label>عنوان الاستلام (المحل)</label><input id="f_paddr" value="${esc(o.pickup_address)}"><label>هاتف الاستلام (المحل)</label><input id="f_pphone" type="tel" value="${esc(o.pickup_phone)}"><label>عنوان التسليم (الزبون)</label><input id="f_addr" value="${esc(o.address)}">
+ <label>حدّد الموقع: اختر النقطة ثم اضغط على الخريطة</label>
+ <div class="chips"><button type="button" data-a="pm" data-v="p" id="pm_p">🏪 موقع الاستلام</button><button type="button" data-a="pm" data-v="d" id="pm_d" class="p">📍 موقع التسليم</button></div>
+ <div id="pm" class="map"></div>
+ <input id="f_plat" type="hidden" value="${o.pickup_lat??""}"><input id="f_plng" type="hidden" value="${o.pickup_lng??""}"><input id="f_lat" type="hidden" value="${o.lat??""}"><input id="f_lng" type="hidden" value="${o.lng??""}">
+ <button type="button" data-a="gps" style="margin-bottom:10px">📍 استخدم موقعي للنقطة المختارة</button>
+ <label>المنتج / تفاصيل الطلب</label><textarea id="f_product_details" rows="3" placeholder="اكتب اسم المنتج والكمية والتفاصيل">${esc(o.product_details||"")}</textarea>
+ <label>قيمة الطلب (د.أ)</label><input id="f_order_value" type="number" step="0.01" min="0" value="${o.order_value??0}" placeholder="0.00">
+ <div class="row"><div><label>أجرة التوصيل (د.أ)</label><input id="f_fee" type="number" step="0.05" min="0" value="${o.fee??""}"></div><div><label>عمولة الشركة (د.أ)</label><input id="f_com" type="number" step="0.05" min="0" value="${o.commission??""}"></div></div>
+ <div class="chips">${["0.25","0.40","0.50"].map(v=>`<button type="button" data-a="pre" data-v="${v}">${v}</button>`).join("")}</div>
+ <label>ملاحظات</label><textarea id="f_notes" rows="2">${esc(o.notes)}</textarea><div class="row"><button class="p" data-a="save" data-id="${o.id||""}">حفظ</button><button data-a="close">إغلاق</button></div>`;
+ d.showModal();mkMap("pm",o,true)}
+async function saveOrder(id){
+ const v=k=>$("#f_"+k).value.trim(),n=x=>x===""?null:parseFloat(x);
+ const o={customer_name:v("name"),phone:v("phone"),address:v("addr"),pickup_address:v("paddr"),pickup_phone:v("pphone"),product_details:v("product_details"),order_value:parseFloat(v("order_value")||0),notes:v("notes"),lat:n(v("lat")),lng:n(v("lng")),pickup_lat:n(v("plat")),pickup_lng:n(v("plng")),fee:parseFloat(v("fee")),commission:parseFloat(v("com"))};
+ if(!o.customer_name||!o.phone||!o.address||!o.pickup_address||!o.pickup_phone||isNaN(o.fee)||isNaN(o.commission))return toast("أكمل الحقول المطلوبة");
+ if(!id&&me.role==="order_entry")o.order_entry_id=me.id;
+ const{error}=id?await sb.from("orders").update(o).eq("id",id):await sb.from("orders").insert(o);
+ if(error)return toast("تعذّر الحفظ");$("#dlg").close();toast("تم الحفظ");load()}
+function courierDlg(id){openC=id;wk=weekStart(0);$("#dlg").innerHTML=`<div id="cbox" class="mut">جارٍ التحميل…</div><h4>تسجيل دفعة</h4><div class="row"><div><label>التاريخ</label><input id="p_date" type="date" value="${new Date().toLocaleDateString("sv")}"></div><div><label>المبلغ (د.أ)</label><input id="p_amt" type="number" step="0.05" min="0"></div></div><label>ملاحظات</label><input id="p_note"><div class="row"><button class="p" data-a="pay">حفظ الدفعة</button><button data-a="close">إغلاق</button></div>`;$("#dlg").showModal();drawC()}
+/* ---------- events ---------- */
+$("#dlg").addEventListener("close",()=>{openC=null;if(mapObj){mapObj.remove();mapObj=null}});
+$("#out").onclick=()=>sb.auth.signOut();
+document.addEventListener("change",e=>{if(e.target.id==="flt")render()});
+document.addEventListener("click",async e=>{
+ const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a,id=b.dataset.id,v=b.dataset.v;if(a==="treg"||a==="tlogin")e.preventDefault();
+ const O=()=>orders.find(o=>o.id===id);
+ if(a==="treg")loginView(true);else if(a==="tlogin")loginView(false);else if(a==="signin")signIn();else if(a==="signup")signUp();
+ else if(a==="tab"){tab=v;render()}
+ else if(a==="new")orderForm();else if(a==="edit")orderForm(O());else if(a==="save")saveOrder(id);
+ else if(a==="close")$("#dlg").close();else if(a==="pre")$("#f_com").value=v;
+ else if(a==="pm"){pickMode=v;$("#pm_p").classList.toggle("p",v==="p");$("#pm_d").classList.toggle("p",v==="d")}
+ else if(a==="gps")navigator.geolocation?.getCurrentPosition(p=>{mapObj.setPin(pickMode,p.coords.latitude,p.coords.longitude);mapObj.setView([p.coords.latitude,p.coords.longitude],16)},()=>toast("تعذّر تحديد الموقع"));
+ else if(a==="showmap")showMap(O());
+ else if(a==="cancel"){if(confirm("إلغاء هذا الطلب؟")){await sb.from("orders").update({status:"cancelled"}).eq("id",id);load()}}
+ else if(a==="cview")courierDlg(id);
+ else if(a==="act"||a==="emp_act"){await sb.from("profiles").update({active:v==="1"}).eq("id",id);load()}
+ else if(a==="rate_save"){const rate=Number($("#entry_rate").value);if(!Number.isFinite(rate)||rate<0||rate>100)return toast("النسبة يجب أن تكون بين 0 و100");const{error}=await sb.from("app_settings").update({entry_commission_rate:rate}).eq("id",1);if(error)return toast("تعذّر حفظ النسبة؛ تحقق من صلاحيات app_settings");entryRate=rate;toast("تم حفظ النسبة");load()}
+ else if(a==="pay"){const amount=parseFloat($("#p_amt").value),paid_on=$("#p_date").value;if(!(amount>0)||!paid_on)return toast("أدخل التاريخ والمبلغ");
+  const{error}=await sb.from("payments").insert({courier_id:openC,amount,paid_on,note:$("#p_note").value.trim()||null});if(error)return toast("تعذّر الحفظ");$("#p_amt").value="";$("#p_note").value="";toast("تم تسجيل الدفعة");load()}
+ else if(a==="delpay"){if(confirm("حذف الدفعة؟")){await sb.from("payments").delete().eq("id",id);load()}}
+ else if(a==="wk"){wk=shiftWeek(wk,parseInt(v));openC?drawC():drawS()}
+ else if(a==="claim"){const{data,error}=await sb.rpc("claim_order",{p_id:id});if(error)toast("تعذّر الاستلام");else if(data){toast("تم استلام الطلب ✓");tab="mine"}else toast("سبقك كابتن آخر لهذا الطلب");load()}
+ else if(a==="st"){const{data}=await sb.rpc("set_status",{p_id:id,p_status:v});toast(data?"تم تحديث الحالة":"تعذّر التحديث");load()}
+});
+sb.auth.onAuthStateChange((ev)=>{if(["SIGNED_IN","SIGNED_OUT"].includes(ev))setTimeout(boot,0)});
+boot().catch(e=>{$("#app").innerHTML='<div class="c"><h3>حدث خطأ</h3><p dir="ltr">'+esc(e.message||e)+"</p></div>"});
+</script>
+</body>
+</html>
